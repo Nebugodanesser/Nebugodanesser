@@ -4,9 +4,9 @@
 
 **Rust · GNOME · applied cryptography**
 
-*I build small, sharp Linux applications in Rust — and I am slowly working my way toward a database-grade crypto extension.*
+*I build small, sharp Linux applications in Rust, and a pure-Rust drop-in replacement for PostgreSQL's `pgcrypto`.*
 
-[Projects](#projects) · [pgcrypto](#pgcrypto--the-extension-rebuilt-in-rust) · [Roadmap](#roadmap) · [Dependencies](#dependency-checklist)
+[Projects](#projects) · [pgcrypto](#pgcrypto--the-extension-rebuilt-in-rust) · [How I work](#how-i-work) · [Contact](#contact)
 
 </div>
 
@@ -19,7 +19,7 @@ libadwaita, the Rust 2024 edition, MIT license, deb packages, six interface
 languages, no telemetry and no network calls unless the feature is literally
 about the network.
 
-Two things keep me coming back to the keyboard:
+Two things keep me at the keyboard:
 
 1. **Rust.** Not because it is fashionable, but because it lets me ship small
    binaries that do not segfault, and because `Result` forces me to think about
@@ -27,28 +27,48 @@ Two things keep me coming back to the keyboard:
 2. **Elliptic curves.** The mathematics is beautiful, the implementations are
    often terrifying, and the gap between the two is where I want to work.
 
-This page is my public notebook. The long-term goal described below is large,
-so I am writing it down in the open, with an honest roadmap and an honest list
-of what is missing.
+Since December 2026 the second interest has a released artefact:
+**pgcrypto 1.0.1**, a pure-Rust replacement for PostgreSQL's contrib
+extension. It is the main thing on this page; the GNOME applications are what
+I build between releases.
+
+This page is a short portfolio. Compatibility tables, the test corpus and
+packaging details live in the repositories.
 
 ---
 
 ## pgcrypto — the extension, rebuilt in Rust
 
-> **Status: design phase.** Nothing is published yet. No crates, no extension,
-> no promises of a release date. What follows is the plan I am working from.
+> **Status: released — v1.0.1 (2026-12-16).**
+> `CREATE EXTENSION pgcrypto` works unchanged on PostgreSQL 15–19.
+> Extension SQL version `2.0`; MIT; pure Rust; no OpenSSL.
+> [Source](https://github.com/Nebugodanesser/pgcrypto-rs) ·
+> [Release](https://github.com/Nebugodanesser/pgcrypto-rs/releases/tag/v1.0.1) ·
+> [Changelog](https://github.com/Nebugodanesser/pgcrypto-rs/blob/main/CHANGELOG.md)
 
-### The dream
+### What it is
 
 PostgreSQL ships `contrib/pgcrypto`: hashing, HMAC, password hashing, raw
 ciphers, and an OpenPGP implementation. It is reliable, it is everywhere, and
 it is written in C on top of OpenSSL.
 
-I want to rebuild it in Rust, byte-for-byte compatible, and then take it
-further than the original ever went: **full support for modern elliptic
-curves**, both inside OpenPGP messages and as first-class SQL primitives.
+I rebuilt it in Rust with the same extension name, control file, shared
+library and SQL scripts. On the differential corpus the output is
+byte-for-byte identical to contrib; around that surface the extension is a
+superset: modern hashes, every contrib cipher always available, and OpenPGP
+ECDH on Curve25519 and NIST curves.
 
-That is the whole idea. Everything below is detail.
+Two consequences are worth stating up front:
+
+- **No OpenSSL provider roulette.** Blowfish, DES, CAST5 and `ripemd160` work
+  even where stock OpenSSL 3 refuses them without the legacy provider.
+  CVE-2026-14663 — silently treating encryption or decryption as a no-op when
+  the cipher is unavailable — does not apply here: there is no OpenSSL and no
+  cleartext fallback. `ignore-cipher-failure` is accepted for SQL
+  compatibility but is intentionally inert.
+- **It is the same extension, not a lookalike.** Installing it means taking
+  over contrib's file names. The deb/rpm packages do that with `Replaces`;
+  the two implementations cannot coexist in production.
 
 ### Why another one?
 
@@ -56,240 +76,159 @@ There is already a Rust project in this space (`RustedBytes/pg-crypto`). It is
 a useful prototype and I learned from reading it, but it does not target what
 I want:
 
-| | contrib `pgcrypto` | `pg_crypto` (prototype) | **`pgcrypto`** (this plan) |
+| | contrib `pgcrypto` | `pg_crypto` (prototype) | **`pgcrypto-rs`** |
 |---|---|---|---|
 | SQL surface | full | most of it | full, differentially tested |
 | Extension name | `pgcrypto` | `pg_crypto` | **`pgcrypto`** |
 | Drop-in `CREATE EXTENSION pgcrypto` | — | no | yes |
-| OpenPGP backend | own C code | Sequoia | rPGP |
+| OpenPGP backend | own C + OpenSSL | Sequoia | rPGP + own packet/option layer |
 | Pure Rust | no (OpenSSL) | no (libsodium via `dryoc`) | yes |
 | License | PostgreSQL license | MIT declared (LGPL via Sequoia) | **MIT** |
-| PostgreSQL 19 | yes | no (stops at 18) | yes |
-| Modern curves as SQL API | none | Ed25519 + X25519 only | P-256/384/521, secp256k1, brainpool, Ed25519/X25519, Ed448/X448 |
-| Post-quantum (exploratory) | none | none | ML-KEM, ML-DSA, SLH-DSA |
-
-Two rows deserve a sentence.
+| PostgreSQL 15–19 | yes | stops at 18 | yes |
+| Curves in OpenPGP | none (RSA/ElGamal only) | Ed25519 + X25519 | Curve25519 + NIST P-256/384/521 |
 
 **Different trade-offs.** `pg_crypto` chose Sequoia for OpenPGP and `dryoc`
 (libsodium) for modern primitives. Both are well-tested, and that is a
 reasonable shortcut. It does mean the linked binary inherits the LGPL and pulls
-in C code. I want a different point on the curve — MIT, pure Rust, no C — and I
-am willing to pay for it in effort. That is a preference, not a verdict on
+in C code. I wanted a different point on the curve — MIT, pure Rust, no C — and
+I was willing to pay for it in effort. That is a preference, not a verdict on
 their choices.
 
-**Scope.** `pg_crypto` treats the SQL surface as the product and modern crypto
-as a bonus. I want the same compatibility, with curves promoted to a
-first-class part of the API.
+### Shipped in 1.0.1
 
-### What "compatible" actually means
+- **SQL surface.** All 37 functions of contrib 1.4 with the same signatures,
+  defaults and unnamed arguments; `trusted = true`; volatility, strictness and
+  parallel safety match contrib, so planner behaviour does not change.
+- **Hashes and MACs.** `md5`, `sha1`, `sha224/256/384/512`,
+  `sha512-224/256`, `sha3-224/256/384/512`, `shake128/256`, `blake2b512`,
+  `blake2s256`, `sm3`, `ripemd160`, `md5-sha1`, with OpenSSL's
+  case-insensitive aliases.
+- **Password hashing.** `crypt`/`gen_salt` for `des`, `xdes`, `md5-crypt`,
+  `bcrypt` (`$2a$` and the `$2x$` sign-extension bug), `sha256crypt` and
+  `sha512crypt`, including contrib's salt and rounds quirks.
+- **Raw ciphers.** AES-128/192/256, Blowfish, DES, 3DES and CAST5; CBC, ECB
+  and CFB; pkcs and no padding; contrib's key truncation, IV zero-padding and
+  cipher aliases.
+- **ASCII armor.** `armor`, `dearmor`, `pgp_armor_headers`: PGP-style headers,
+  76-column wrapping and the CRC-24 line, with contrib's permissive scanner.
+- **Symmetric OpenPGP.** SEIPD with MDC and the legacy pre-MDC packet, S2K
+  modes 0/1/3, ZIP/zlib, session keys, and every contrib option including the
+  quirky `expect-*` notices.
+- **Public-key OpenPGP.** RSA, ElGamal and ECDH (Curve25519Legacy, NIST
+  P-256/384/521); V4 key parsing for RSA/ElGamal/DSA/ECDH/ECDSA/EdDSA,
+  including password-protected secret keys; `pgp_key_id`. ElGamal and RSA
+  arithmetic are implemented locally on `num-bigint`, because rPGP does not
+  provide them.
+- **Install and upgrade.** Extension version `2.0`, with `1.3` and `1.4`
+  install scripts and `1.3 → 1.4 → 2.0` upgrade paths, so old dumps and
+  `ALTER EXTENSION ... UPDATE` keep working.
+- **Packaging.** `.deb` and `.rpm` for PostgreSQL 15, 16, 17, 18 and 19, plus
+  `SHA256SUMS`, built and smoke-tested by the release workflow.
+
+### Compatibility, honestly
 
 "Compatible" is three different promises, and it is dishonest to blur them:
 
 | Level | Promise | Status |
 |---|---|---|
-| **1. SQL API** | Same function names, signatures, defaults, error behaviour | required |
-| **2. Data** | Messages, keys and hashes produced by contrib can be read, and vice versa | required |
-| **3. Identity** | `CREATE EXTENSION pgcrypto` works unchanged | **required** |
+| **1. SQL API** | Same function names, signatures, defaults, error behaviour | verified against contrib 1.3 and 1.4 |
+| **2. Data** | Messages, keys and hashes produced by contrib can be read, and vice versa | verified on the differential corpus |
+| **3. Identity** | `CREATE EXTENSION pgcrypto` works unchanged | yes |
 
-I am going for all three. The extension is called **`pgcrypto`** — the same
-name contrib uses — so existing dumps, setup scripts and `ALTER EXTENSION`
-flows keep working without edits.
+The extension is called **`pgcrypto`** — the same name contrib uses — so
+existing dumps, setup scripts and `ALTER EXTENSION` flows keep working without
+edits. For new databases it defaults to version `2.0`; the `1.3` and `1.4`
+scripts exist so an old database upgrades in place.
 
-That decision has a price, and it is packaging, not code. The artifact has to
-be `pgcrypto.control`, `pgcrypto.so` and the `pgcrypto--*.sql` scripts — the
-same file names contrib installs. On Debian and Ubuntu those belong to the
-`postgresql-NN` package, so the two implementations cannot coexist: installing
-mine means replacing the contrib files (`dpkg-divert`, or a `postgresql-NN`
-built from source). There is no quiet side-by-side mode, and I will document
-that loudly instead of pretending otherwise.
+The price is packaging, not code: `pgcrypto.control`, `pgcrypto.so` and
+`pgcrypto--*.sql` are contrib's file names. On Debian and Ubuntu they belong
+to `postgresql-NN`, so the packages replace those files. There is no quiet
+side-by-side mode in production; the `pgcrypto_contrib` alias in the test
+harness exists only so both implementations can be compared on one server.
 
-It also raises the compatibility bar. If `pgcrypto` on a server is my
-implementation, then every name contrib accepts must keep working — including
-OpenSSL digest names I might not otherwise care about (`ripemd160`, `sm3`,
-`blake2s`, `sha3-224/384`). The requirement is a **superset of contrib**, not
-"the subset I happen to use".
+### How it is tested
 
-Two smaller obligations follow from the same logic: the control file has to
-keep `trusted = true` (contrib is trusted, and database owners rely on it), and
-the function catalog must match contrib in volatility, strictness and parallel
-safety, or planner behaviour changes for queries nobody edited.
+Compatibility claims are cheap; this is how they are earned:
 
-For new databases the extension will default to version `2.0`, and it will ship
-SQL scripts for `1.3` and `1.4` plus upgrade paths from both, so restoring an
-old dump or running `ALTER EXTENSION pgcrypto UPDATE` does the expected thing.
+- **Differential harness in CI.** The same SQL corpus runs against real contrib
+  and against this build on PostgreSQL 15–19, comparing output as bytes: over
+  20,000 cipher cases, the full armor corpus, HMAC key lengths 0–1000, catalog
+  shape and error SQLSTATEs/messages — zero mismatches. The harness is in the
+  repository and runs on every push.
+- **PGP cross-checks.** 436 symmetric-PGP cross-encryptions, 166 public-key
+  cross-checks and 28 error checks, with GnuPG-generated keys (RSA, ElGamal,
+  cv25519, NIST P-256/384/521; protected and unprotected).
+- **Contrib's own regression suite.** 25/25 tests, including the
+  `pgcrypto.builtin_crypto_enabled` GUC and the `debug=1` notices.
+- **Unit tests.** 147 `pg_test` cases, plus known-answer tests for every
+  cipher, hash, S2K mode and curve, and `fmt`/`clippy -D warnings` in CI.
+- **Upgrade tests.** A database created at `1.3` or `1.4` reaches `2.0` with
+  every object intact; both paths are checked.
+- **Benchmarks.** `BENCHMARKS.md` compares throughput with contrib on the same
+  machine: small values are 1.4–1.8× faster here, while 1 MiB hashes trail
+  OpenSSL's hand-written assembly (0.47–0.81×; BLAKE2b and SHA-3 at parity).
+  That is the price of pure Rust, stated plainly.
 
-### Scope
+### Limits and what comes next
 
-The contrib surface I intend to reproduce:
+- **Brainpool in OpenPGP** (P256r1/P384r1/P512r1) — blocked on rPGP, which
+  parses the keys but reports them unsupported. Contrib parity is unaffected:
+  contrib knows only RSA and ElGamal.
+- **`bp512`** — the pure-Rust brainpool-512 crate does not exist yet
+  (`elliptic-curves#1914`); tracked together with the rPGP blocker.
+- **RFC 9580 v6 keys** (X25519, X448, Ed25519, Ed448) — out of scope while
+  contrib has no v6 compatibility surface and the SQL functions do not sign.
+  The primitives exist in rPGP if that changes.
+- **SQL ECC primitives** — ECDSA/ECDH as first-class SQL functions, secp256k1,
+  Ed448/X448 and post-quantum experiments are **not in 1.0**. They are a
+  separate API idea, not a compatibility requirement; I would rather ship one
+  honest extension first.
+- **FIPS** — impossible by design without OpenSSL. `fips_mode()` returns
+  `false` and the `fips` GUC behaves like `on`; documented behaviour, not a
+  bug.
+- **PostgreSQL 20** — when pgrx supports it (expected 2027). CI currently
+  covers 15–19.
+- **Strict Base64 after padding** — PostgreSQL commit `7f81519ec3` was not
+  backpatched, and contrib 15–19 still accepts such blocks. I keep the
+  permissive behaviour for drop-in parity and will revisit it for
+  PostgreSQL 20.
 
-```text
-digest(data, algo)                          hmac(data, key, algo)
-crypt(password, salt)                       gen_salt(algo [, rounds])
-gen_random_bytes(n)                         gen_random_uuid()
-fips_mode()
+### Architecture and dependencies
 
-encrypt(data, key, type)                    decrypt(data, key, type)
-encrypt_iv(data, key, iv, type)             decrypt_iv(data, key, iv, type)
+The stack is deliberately small: `pgrx` 0.20.1 for the extension boundary;
+RustCrypto crates for hashes, HMAC and raw ciphers; `bcrypt` plus my own
+MD5-crypt/SHA-crypt and vendored DES for password hashes; `rPGP` 0.22.1 for key
+parsing and ECDH primitives; `num-bigint` for RSA and ElGamal arithmetic;
+`flate2` with the Rust backend for compression.
 
-armor(data)                                 armor(data, keys, values)
-dearmor(text)                               pgp_armor_headers(text)
-pgp_key_id(bytea)
-
-pgp_sym_encrypt[_bytea](data, psw [, opts])
-pgp_sym_decrypt[_bytea](data, psw [, opts])
-pgp_pub_encrypt[_bytea](data, key [, opts])
-pgp_pub_decrypt[_bytea](data, key [, psw [, opts]])
-```
-
-Details that decide whether this is a real replacement or a lookalike:
-
-- `crypt`/`gen_salt`: `des`, `xdes`, `md5`, `bf`, `sha256crypt`, `sha512crypt` —
-  including the strange ones. `xdes` defaults to 725 rounds, `bf` emits `$2a$`,
-  and existing password hashes must keep validating.
-- `encrypt`: `bf` and `aes` only, modes `cbc`/`cfb`/`ecb`, padding `pkcs`/`none`,
-  key length selecting AES-128/192/256, and an IV that is clipped or
-  zero-padded to the block size.
-- PGP options: `cipher-algo` (`bf`, `aes128/192/256`, `3des`, `cast5`),
-  `compress-algo` 0/1/2, `compress-level`, `convert-crlf`, `sess-key`,
-  `s2k-mode` 0/1/3, `s2k-count`, `s2k-digest-algo`, `s2k-cipher-algo`,
-  `unicode-mode`, and a decision about `disable-mdc=1` (contrib accepts it;
-  I am inclined to reject it and document the deviation).
-- `armor`/`dearmor`: `pgcrypto` uses its own ASCII armor, **not** RFC 9580
-  armor with CRC24. This layer has to be written by hand.
-
-### Modern curves
-
-Two separate features that are easy to confuse:
-
-**Inside OpenPGP messages** — the curve set is defined by RFC 9580:
-Curve25519Legacy/Ed25519Legacy, NIST P-256/P-384/P-521, brainpoolP256r1/
-P384r1/P512r1, and the v6 curves Ed25519, X25519, Ed448, X448.
-
-**As SQL primitives** — a new API with no compatibility constraints:
-ECDSA and ECDH over P-256/P-384/P-521, secp256k1, brainpool, Ed25519, X25519,
-Ed448/X448; and, as an experiment, ML-KEM, ML-DSA and SLH-DSA.
-
-The second one is where a Rust implementation can genuinely be better than
-anything that exists today. contrib has no ECC at all, and most "crypto in the
-database" extensions stop at symmetric encryption.
-
-### Architecture
-
-```text
-                    ┌──────────────────────────────┐
-   SQL              │  pgrx 0.20  (PG 15–19)       │
-                    └──────────────┬───────────────┘
-                                   │
-        ┌──────────────────────────┼───────────────────────────┐
-        │                          │                           │
-   ┌────▼─────┐            ┌───────▼────────┐          ┌───────▼────────┐
-   │ hashing  │            │  raw ciphers   │          │  OpenPGP       │
-   │ MD5 SHA  │            │  AES Blowfish  │          │  rPGP (MIT)    │
-   │ SHA-2/3  │            │  CBC CFB ECB   │          │  RFC 4880/9580 │
-   │ BLAKE2   │            │  PKCS#7        │          │  + armor layer │
-   └──────────┘            └────────────────┘          └───────┬────────┘
-                                                               │
-   ┌──────────┐            ┌────────────────┐          ┌───────▼────────┐
-   │ password │            │  modern ECC    │          │  ECC backend   │
-   │ DES XDES │            │  p256 p384     │          │  same crates   │
-   │ bcrypt   │            │  p521 k256     │          │  + bp512 later │
-   │ sha-crypt│            │  bp256 bp384   │          │                │
-   └──────────┘            └────────────────┘          └────────────────┘
-```
-
-No OpenSSL. No C. `#![forbid(unsafe_code)]` in my own crates, and a dependency
-set small enough to audit.
-
-### Roadmap
-
-| Version | Content | Blocked by |
-|---|---|---|
-| **0.1** | `digest`, `hmac`, `gen_random_*`, `fips_mode`, `crypt`/`gen_salt`, `encrypt*`/`decrypt*`, `armor`/`dearmor` — level-1/2 compatibility for everything except PGP | — |
-| **0.2** | PGP v4: symmetric + RSA/DSA public-key, S2K, MDC, ZIP/zlib, all options | — |
-| **0.3** | ECC in PGP (P-256/384/521, Ed25519, X25519) + SQL `ecdsa_*`, `ecdh` over NIST curves | — |
-| **0.4** | brainpoolP256r1 / brainpoolP384r1 | — |
-| **0.5** | brainpoolP512r1 | upstream `bp512`, and for PGP also rPGP |
-| **0.6** | ElGamal decrypt-only (legacy corpora) | decision + upstream work |
-| **1.0** | stable SQL surface, in-place upgrade from contrib `1.3`/`1.4`, deb packaging for PG 15–19 | — |
-
-The rule I set for myself: **a crate without a consumer in the extension
-within two months is a crate I close.**
-
-### Dependency checklist
-
-#### Crates
-
-| Purpose | Crate | Version | License |
-|---|---|---|---|
-| Extension framework | `pgrx` | 0.20 | MIT |
-| OpenPGP | `pgp` (rPGP) | 0.22 | MIT/Apache-2.0 |
-| Hashes | `md-5`, `sha1`, `sha2`, `sha3`, `blake2` | current | MIT/Apache |
-| HMAC | `hmac` | 0.13 | MIT/Apache |
-| Raw ciphers | `aes`, `blowfish`, `des`, `cast5` | current | MIT/Apache |
-| Modes | `cbc`, `cfb-mode`, `ecb` | current | MIT/Apache |
-| Password hashes | `pwhash` (DES/XDES/MD5/bcrypt/sha-crypt in one crate) | 1.0 | MIT |
-| NIST curves | `p256`, `p384`, `p521` | 0.14 | MIT/Apache |
-| secp256k1 | `k256` | 0.14 | MIT/Apache |
-| brainpool 256/384 | `bp256`, `bp384` | 0.14 | MIT/Apache |
-| brainpool 512 | `bp512` | **does not exist** | — |
-| Edwards / Montgomery | `ed25519-dalek`, `x25519-dalek` | current | BSD-3/Apache |
-| Ed448 / X448 | `ed448-goldilocks` | 0.14-pre | MIT/Apache |
-| Compression | `flate2` | current | MIT/Apache |
-| Randomness | `getrandom`, `rand_core` | current | MIT/Apache |
-| Utilities | `base64`, `uuid`, `subtle`, `zeroize` | current | MIT/Apache/BSD-3 |
-| Post-quantum (exploratory) | `ml-kem`, `ml-dsa`, `slh-dsa` | current | MIT/Apache |
-
-#### Upstream work
-
-| Repository | Item | Why | Status |
-|---|---|---|---|
-| `RustCrypto/hybrid-array` | `ArraySize` for `U513` | 512-bit scalar multiplication would not compile | **done** — 0.4.15, PR #233 |
-| `RustCrypto/elliptic-curves` | new `bp512` crate | the only missing modern curve | planned — issue #1914 |
-| `rpgp/rpgp` | brainpool ECDH/ECDSA | rPGP parses brainpool keys but returns `Unsupported` | planned — new issue |
-| `rpgp/rpgp` | ElGamal decrypt-only | pure-Rust OpenPGP has no ElGamal; needed only for old corpora | optional |
-| `pgcentralfoundation/pgrx` | — | PG 15–19 already supported | no action |
-| `postgres/postgres` | ECC in contrib `pgcrypto` | would be the "real" upstream | out of scope |
-
-Why `bp512` is not hand-waved: the field modulus is 512 bits, which is exactly
-where the ecosystem had a gap — `wnaf` needs `ArraySize` for 513. That gap is
-now closed upstream, so `bp512` is a normal `primeorder` curve plus generated
-field code, not a research project.
-
-### Testing strategy
-
-Compatibility claims are cheap; this is how I intend to earn them:
-
-- **Differential testing** — the same SQL corpus runs against contrib
-  `pgcrypto` and against the Rust build; every output is compared as bytes.
-  This is the acceptance criterion for "level 2 compatible".
-- **GnuPG interoperability** — messages produced by `gpg` must decrypt, and
-  messages produced by the extension must decrypt in `gpg`.
-- **Known-answer tests** — RFC 5639 parameters and OpenSSL-generated ECDSA/
-  ECDH vectors for brainpool; Wycheproof where a suite exists.
-- **Property tests** — `a·G == G·a`, `sqrt(x²) == |x|`, scalar reduction,
-  round-trips for every cipher/mode/padding combination.
-- **Fuzzing** — OpenPGP packet parsing, armor, option strings.
-- **Upgrade tests** — a database created with contrib `1.3` or `1.4` must reach
-  `2.0` with `ALTER EXTENSION pgcrypto UPDATE`, keeping every object.
-
-### Non-goals
-
-- FIPS certification. `fips_mode()` will exist for API compatibility and will
-  return `false`. RustCrypto is not FIPS-validated, and I will not pretend
-  otherwise.
-- Network access of any kind from inside the extension.
-- Key management UI. Keys are bytes; bring your own tooling.
-- Replacing OpenSSL for TLS. This is about the database, not the transport.
+The OpenPGP packet framing, armor, option parsing and error mapping are mine,
+because contrib's output and messages have to match exactly. No OpenSSL, and
+the cryptographic stack is pure Rust; `unsafe` is confined to the pgrx and
+PostgreSQL FFI glue. The full dependency list with versions and licenses is in
+`Cargo.toml`.
 
 ---
 
 ## Projects
 
-Small, focused, offline-first GNOME applications. All MIT, all on the Rust
-2024 edition, all with six interface languages (English, Russian, Simplified Chinese,
-Spanish, French, German) and deb packaging.
+Two kinds of work: a PostgreSQL extension and a set of small GNOME
+applications.
 
-### [Cropper](https://github.com/Nebugodanesser/Cropper) — video trimmer and converter
+### [pgcrypto-rs](https://github.com/Nebugodanesser/pgcrypto-rs) — PostgreSQL's pgcrypto, rebuilt in Rust
+
+A drop-in replacement for contrib `pgcrypto`: identical SQL catalogue and
+output, plus modern hashes, every contrib cipher and OpenPGP ECDH. Released as
+`v1.0.1` with deb/rpm packages for PostgreSQL 15–19 and `SHA256SUMS`.
+
+`Rust` · `pgrx` · `PostgreSQL` · `OpenPGP` · `MIT`
+
+### GNOME applications
+
+Small, focused, offline-first. All MIT, all on the Rust 2024 edition, all with
+six interface languages (English, Russian, Simplified Chinese, Spanish, French,
+German) and deb packaging.
+
+#### [Cropper](https://github.com/Nebugodanesser/Cropper) — video trimmer and converter
 
 Trim and convert video without a timeline editor's worth of UI. GStreamer
 provides the preview, FFmpeg does the output, H.264/H.265/VP9 are supported,
@@ -298,7 +237,7 @@ drop, precise cut points.
 
 `Rust` · `GTK4` · `libadwaita` · `GStreamer` · `FFmpeg`
 
-### [Transmitter](https://github.com/Nebugodanesser/Transmitter) — file and text sharing over Wi-Fi
+#### [Transmitter](https://github.com/Nebugodanesser/Transmitter) — file and text sharing over Wi-Fi
 
 The desktop starts a tiny HTTP server on the local network and shows a QR
 code. The phone scans it, opens a responsive web page, and can download files,
@@ -307,7 +246,7 @@ installed on the phone.** Also available from the Nautilus context menu.
 
 `Rust` · `GTK4` · `libadwaita` · `QR` · local HTTP
 
-### [Dictate](https://github.com/Nebugodanesser/Dictate) — local Russian dictation
+#### [Dictate](https://github.com/Nebugodanesser/Dictate) — local Russian dictation
 
 Offline speech recognition for Linux: GigaAM v4 (int8 CTC, ONNX), a tray
 widget instead of a window, and text inserted into whatever field currently
@@ -315,7 +254,7 @@ has focus. No cloud, no account, no audio leaving the machine.
 
 `Rust` · `ONNX Runtime` · `GigaAM` · `tray` · `Wayland`
 
-### [OneTimePasswords](https://github.com/Nebugodanesser/OneTimePasswords) — TOTP authenticator
+#### [OneTimePasswords](https://github.com/Nebugodanesser/OneTimePasswords) — TOTP authenticator
 
 A minimal two-factor authenticator for GNOME. TOTP codes, automatic refresh,
 light and dark themes, and no sync service in the middle. The kind of utility
@@ -323,7 +262,7 @@ that should be boring and is.
 
 `Rust` · `GTK4` · `libadwaita` · `TOTP`
 
-### [RecordScreen](https://github.com/Nebugodanesser/RecordScreen) — screen recorder for Wayland
+#### [RecordScreen](https://github.com/Nebugodanesser/RecordScreen) — screen recorder for Wayland
 
 Records the screen on GNOME Wayland through PipeWire, with microphone, system
 audio, or no audio at all. Area selection, MP4 output, and a CLI for when a
@@ -339,11 +278,16 @@ button is too much.
   why before I add it.
 - **MIT.** Permissive by default, so the code can be used, vendored, and
   audited without a lawyer.
-- **Six languages, always.** English, Russian, Simplified Chinese, Spanish,
-  French, German — with English as fallback.
-- **deb, not Flatpak**, for the apps: they integrate with the system, not with
+- **Six languages, always — for the apps.** English, Russian, Simplified
+  Chinese, Spanish, French, German, with English as fallback.
+- **deb, not Flatpak, for the apps.** They integrate with the system, not with
   a sandbox.
 - **Offline by default.** A network call is a feature, not a default.
+- **Compatibility is tested, not asserted.** For pgcrypto, "compatible" means
+  the differential harness says so, not that the function names match.
+- **Bug-for-bug, including the strange parts.** `$2x$`, `strtoint` saturation,
+  option quirks and permissive armor are reproduced on purpose; a drop-in
+  that is "better" in undocumented ways breaks somebody's restore.
 - **Test the boring parts.** The interesting code gets written once; the
   boring code gets maintained for years.
 
@@ -355,6 +299,6 @@ button is too much.
 - Issues and discussions in the relevant repository are the best way to reach
   me. I read everything, even if I am slow to reply.
 
-If you work on RustCrypto, rPGP, or PostgreSQL internals and you think this
-plan is wrong somewhere — please tell me. That is the fastest way to make it
-right.
+If you work on RustCrypto, rPGP or PostgreSQL internals — or you find a
+compatibility bug or a missing contrib quirk in `pgcrypto-rs` — open an issue
+there. That is the fastest way to make it right.
