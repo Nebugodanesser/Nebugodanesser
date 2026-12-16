@@ -64,7 +64,9 @@ and CVE-2026-14663 (silent cleartext fallback) does not apply —
   (Curve25519Legacy, NIST P-256/384/521); V4 key parsing including protected
   keys.
 - **Packaging:** `.deb` and `.rpm` for PostgreSQL 15–19 plus `SHA256SUMS`,
-  built and smoke-tested by GitHub Actions.
+  built and smoke-tested by GitHub Actions. Supported distributions: Debian
+  12, Debian 13, Ubuntu 22.04, Ubuntu 24.04 and Ubuntu 26.04; the RPMs are
+  tested on Fedora 45.
 
 ### Verified, not asserted
 
@@ -98,8 +100,8 @@ glue. Details in `Cargo.toml`.
 
 ### [pgcrypto-rs](https://github.com/Nebugodanesser/pgcrypto-rs) — PostgreSQL's pgcrypto in Rust
 
-Drop-in replacement for contrib `pgcrypto`, released `v1.0.1` with packages
-for PostgreSQL 15–19.
+Drop-in replacement for contrib `pgcrypto`, released `v1.0.1` with `.deb`
+and `.rpm` packages for PostgreSQL 15–19.
 
 `Rust` · `pgrx` · `PostgreSQL` · `OpenPGP` · `MIT`
 
