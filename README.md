@@ -107,7 +107,8 @@ and `.rpm` packages for PostgreSQL 15–19.
 
 ### GNOME applications
 
-Small, offline-first apps — MIT, Rust 2024, six languages, deb packages.
+Small, offline-first apps — MIT, Rust 2024, six languages, deb and rpm
+packages.
 
 - **[Cropper](https://github.com/Nebugodanesser/Cropper)** — video trimmer and
   converter; GStreamer preview, FFmpeg output, H.264/H.265/VP9, drag and drop.
@@ -127,7 +128,7 @@ Small, offline-first apps — MIT, Rust 2024, six languages, deb packages.
 - **Rust 2024, MIT, no `unsafe` without a reason.**
 - **Compatibility is tested, not asserted** — and bug-for-bug, including
   `$2x$`, `strtoint` saturation and permissive armor.
-- **Six languages and deb, not Flatpak, for the apps.**
+- **Six languages and deb/rpm, not Flatpak, for the apps.**
 - **Offline by default.** A network call is a feature, not a default.
 - **Test the boring parts** — they are what gets maintained for years.
 
