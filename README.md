@@ -155,6 +155,9 @@ packages.
   minimal GNOME TOTP authenticator, no sync service.
 - **[RecordScreen](https://github.com/Nebugodanesser/RecordScreen)** — Wayland
   screen recorder via PipeWire, with mic/system audio and MP4 output.
+- **[StatusBar](https://github.com/Nebugodanesser/StatusBar)** — Linux tray
+  system monitor: CPU, memory and disk gauges with percentages, no windows or
+  settings.
 
 ## How I work
 
