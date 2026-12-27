@@ -25,11 +25,12 @@ terrifying. This page is a short portfolio; details live in the repositories.
 
 ## pgcrypto — the extension, rebuilt in Rust
 
-> **Released: v1.3.0 (2026-12-20).** `CREATE EXTENSION pgcrypto` works
-> unchanged on PostgreSQL 15–19. Extension SQL version `2.3` (62 functions;
-> frozen `2.0`–`2.2` remain installable); MIT; pure Rust; no OpenSSL.
+> **Released: v1.4.0 (2026-12-27).** `CREATE EXTENSION pgcrypto` works
+> unchanged on PostgreSQL 15–19. Extension SQL version `2.4` (62 functions,
+> 24 in-place rebinds; frozen `2.0`–`2.3` remain installable); MIT; pure Rust;
+> no OpenSSL.
 > [Source](https://github.com/Nebugodanesser/pgcrypto-rs) ·
-> [Release](https://github.com/Nebugodanesser/pgcrypto-rs/releases/tag/v1.3.0) ·
+> [Release](https://github.com/Nebugodanesser/pgcrypto-rs/releases/tag/v1.4.0) ·
 > [Changelog](https://github.com/Nebugodanesser/pgcrypto-rs/blob/main/CHANGELOG.md)
 
 Same name, control file, shared library and SQL scripts as contrib;
@@ -40,32 +41,44 @@ and CVE-2026-14663 (silent cleartext fallback) does not apply —
 `ignore-cipher-failure` is accepted for compatibility but is inert.
 
 On top of the contrib-compatible core, the extension ships an additive,
-extension-only OpenPGP signing suite: `pgp_sign*` / `pgp_verify*` with signing
-over RSA, Ed25519 and NIST ECDSA (SQL `2.1`), explicit-time lifecycle and
-trust-anchor overloads with fail-closed revocation policy (SQL `2.2`), and
-`pgp_key_status()` key-status introspection (SQL `2.3`).
+extension-only OpenPGP API: `pgp_sign*` / `pgp_verify*` over RSA, Ed25519 and
+NIST ECDSA (SQL `2.1`), explicit-time lifecycle and trust-anchor overloads
+with fail-closed revocation policy (SQL `2.2`), `pgp_key_status()` key-status
+introspection (SQL `2.3`), and unified V4/V6 RFC 9580 support in SQL `2.4`.
+The 2.4 surface upgrades key inspection, lifecycle-aware verification and
+signing (Ed25519/X25519 and Ed448/X448, including protected V6 keys,
+direct-key-only keys and signing subkeys), PKESK v6 + SEIPDv2
+encryption/decryption and SKESK v6/v4 Argon2 decryption in place while V4
+encryption stays byte-compatible. There is no `_v6` SQL family, and frozen
+SQL `2.0`–`2.3` remain strict V4.
 
 ### Why another one?
 
 | | contrib | `pg_crypto` prototype | **pgcrypto-rs** |
 |---|---|---|---|
 | Drop-in `CREATE EXTENSION pgcrypto` | — | no | yes |
-| OpenPGP / crypto backend | C + OpenSSL | Sequoia + libsodium | rPGP + RustCrypto |
+| OpenPGP / crypto backend | C + OpenSSL | external OpenPGP + libsodium | rPGP + RustCrypto |
 | Pure Rust, MIT | no | no (LGPL/C) | **yes** |
 | PostgreSQL 15–19 | yes | stops at 18 | yes |
 
-### Shipped in 1.3.0
+### Shipped in 1.4.0
 
 - **SQL surface:** SQL `2.0` stays frozen at all 37 functions of contrib 1.4 —
   same signatures, defaults, unnamed arguments and catalog attributes;
-  `trusted = true`; install/upgrade scripts `1.3`, `1.4`, `2.0`. Additive SQL
+  `trusted = true`; install/upgrade scripts `1.3`, `1.4`, `2.0`–`2.4`. Additive SQL
   `2.1` (53 functions) adds OpenPGP signing/verification: signed messages,
   detached signatures, Ed25519, RSA 2048/3072/4096 and ECDSA NIST
   P-256/P-384/P-521, with two-way GnuPG interop. SQL `2.2` (61 functions) adds
   eight lifecycle-aware overloads: explicit time, caller-supplied trust
   anchors, expiration, primary/subkey/UID revocation and fail-closed
   designated revokers. SQL `2.3` (62 functions) adds `pgp_key_status()` with
-  15 columns for validated capabilities, timestamps, trust and status.
+  15 columns for validated capabilities, timestamps, trust and status. SQL
+  `2.4` keeps the 62 functions and rebinds 24 in place for unified V4/V6 key
+  inspection, lifecycle-aware verification and signing, and V4/V6
+  encryption/decryption (Argon2/AEAD-protected V6 keys, PKESK v6 + SEIPDv2
+  with AEAD/HKDF, V6 and v4 Argon2 SKESK, SHA-256/384/512 and SHA3);
+  protected-key handling unlocks once per call and zeroizes SQL password
+  copies.
 - **Hashes, MACs, passwords:** md5, SHA-1/2/3, SHAKE, BLAKE2, SM3, RIPEMD-160,
   MD5-SHA1 with OpenSSL aliases; `crypt`/`gen_salt` for des, xdes, md5-crypt,
   bcrypt (`$2a$` and the `$2x$` quirk), sha256crypt, sha512crypt.
@@ -74,16 +87,19 @@ trust-anchor overloads with fail-closed revocation policy (SQL `2.2`), and
   CRC-24.
 - **OpenPGP:** symmetric (SEIPD/MDC and legacy packet, S2K 0/1/3, ZIP/zlib,
   all contrib options); public-key RSA, ElGamal (local `num-bigint`) and ECDH
-  (Curve25519Legacy, NIST P-256/384/521); V4 key parsing, signing and
-  lifecycle/capability validation including protected keys.
-- **Robustness:** 7 libFuzzer targets nightly with a persistent corpus,
-  deterministic soak tests over keyrings/mutations/timestamp boundaries, and
+  (Curve25519Legacy, NIST P-256/384/521); V4 and V6 key parsing, signing,
+  lifecycle/capability validation, V6 PKESK/SEIPDv2 and SKESK Argon2 support,
+  including protected keys and direct-key-only/signing-subkey V6 keys.
+- **Robustness:** 11 libFuzzer targets nightly with a persistent corpus,
+  deterministic soak tests over keyrings/mutations/timestamp boundaries,
+  bidirectional OpenPGP.js `6.3.3` RFC 9580 interop on PostgreSQL 19, and
   legacy contrib C entry-point aliases so distro-created databases keep working
-  after package takeover before `ALTER EXTENSION UPDATE`.
+  after package takeover before `ALTER EXTENSION UPDATE`. OpenPGP.js is
+  test-only tooling installed with `npm ci`, never vendored or packaged.
 - **Packaging:** `.deb` and `.rpm` for PostgreSQL 15–19 plus `SHA256SUMS`,
   built and tested by GitHub Actions. Release CI installs the real packages
-  over distro contrib, verifies takeover and upgrade paths
-  `1.3`/`1.4`/`2.0`/`2.1`/`2.2 -> 2.3` and clean removal. Supported
+  over distro contrib, verifies takeover and upgrade paths from
+  `1.3`/`1.4`/`2.0`/`2.1`/`2.2`/`2.3` to `2.4`, and clean removal. Supported
   distributions: Debian 12, Debian 13, Ubuntu 22.04, Ubuntu 24.04 and Ubuntu
   26.04; the RPMs are tested on Fedora 45.
 
@@ -91,14 +107,18 @@ trust-anchor overloads with fail-closed revocation policy (SQL `2.2`), and
 
 CI runs the differential harness against real contrib on PostgreSQL 15–19:
 **zero mismatches** over >20,000 cipher cases (22,464 against contrib 1.4,
-20,592 against contrib 1.3), 434 symmetric-PGP cross-checks, 166 public-key +
-28 error checks, and contrib's own regression suite (25/25). 177 `pg_test`
-cases cover every algorithm and curve, signing, lifecycle policy, trust
-anchors and `pgp_key_status()`; all frozen install and upgrade paths through
-`2.3` are checked, including real `.deb`/`.rpm` takeover. Benchmarks: small
-values are 1.4–1.8× faster than contrib; 1 MiB SHA-2/HMAC trail OpenSSL's
-assembly (0.47–0.81×; BLAKE2b and SHA-3 at parity) — the price of pure Rust;
-`pgp_key_status()` scales linearly on keyrings up to 1,024 key blocks.
+20,592 against contrib 1.3), 658 armor cases, 436 symmetric-PGP cross-checks,
+166 public-key + 28 error checks, and contrib's own regression suite (25/25).
+320 `pg_test` cases cover every algorithm and curve, signing, lifecycle
+policy, trust anchors, `pgp_key_status()` and unified V4/V6 SQL 2.4 paths;
+all frozen install and upgrade paths through `2.4` are checked, including real
+`.deb`/`.rpm` takeover and clean removal. Bidirectional OpenPGP.js `6.3.3`
+interop covers protected/unprotected Ed25519+X25519 and Ed448+X448 V6 keys,
+PKESK v6 + SEIPDv2 (EAX/OCB/GCM), SKESK v4/v6 and RFC 9580 Appendix A vectors.
+Benchmarks: small values are 1.4–1.8× faster than contrib; 1 MiB SHA-2/HMAC
+trail OpenSSL's assembly (0.47–0.81×; BLAKE2b and SHA-3 at parity) — the price
+of pure Rust; `pgp_key_status()` scales linearly on keyrings up to 1,024 key
+blocks.
 
 The stack: `pgrx` 0.20.1, RustCrypto, `bcrypt`, `rPGP` 0.22.1, `num-bigint`,
 `flate2` (Rust backend). No OpenSSL; `unsafe` only in the pgrx/PostgreSQL FFI
@@ -108,19 +128,12 @@ glue. Details in `Cargo.toml`.
 
 - **Brainpool** in OpenPGP (P256r1/P384r1/P512r1) and the missing `bp512`
   crate — blocked upstream (rPGP, `elliptic-curves#1914`).
-- **RFC 9580 v6 keys** — deliberately outside the frozen 1.x SQL `2.0`–`2.3`
-  contracts; planned as additive, extension-only work in
-  [`docs/rfc9580-v6.md`](https://github.com/Nebugodanesser/pgcrypto-rs/blob/main/docs/rfc9580-v6.md).
-  rPGP 0.22.1 already supports v6 keys/signatures, PKESK/SKESK v6,
-  SEIPDv2/AEAD, Argon2 and SHA-3, but the project's own V4 parser, 40-hex
-  trust anchors, lifecycle logic and PKESK v3/CFB encryption must be extended.
-  The staged plan starts with read-only keys and `pgp_key_status()`, then
-  verification/signing, with v6 encryption separate and higher-risk. GnuPG
-  follows LibrePGP v5 rather than RFC 9580 v6, so interop is limited to
-  Sequoia/rPGP/OpenPGP.js; the work is deferred until after PostgreSQL 20
-  unless there is concrete demand.
 - **SQL ECC primitives and post-quantum** — not in 1.x; a separate API idea,
-  not a compatibility requirement (RFC 9980 is distinct from v6).
+  not a compatibility requirement (RFC 9980 is distinct from v6). RFC 9580 v6
+  support is complete in SQL `2.4` (released in v1.4.0): all six stages,
+  including optional third-party OpenPGP.js `6.3.3` interop and full V4
+  differential/package hardening, are done. GnuPG follows LibrePGP v5 rather
+  than RFC 9580 v6, so v6 interop is tested with rPGP and OpenPGP.js.
 - **FIPS** — impossible without OpenSSL; `fips_mode()` returns `false` by
   design.
 - **PostgreSQL 20** — when pgrx supports it (expected 2027); strict Base64
@@ -131,10 +144,11 @@ glue. Details in `Cargo.toml`.
 
 ### [pgcrypto-rs](https://github.com/Nebugodanesser/pgcrypto-rs) — PostgreSQL's pgcrypto in Rust
 
-Drop-in replacement for contrib `pgcrypto`, released `v1.3.0` (SQL `2.3`,
+Drop-in replacement for contrib `pgcrypto`, released `v1.4.0` (SQL `2.4`,
 62 functions) with `.deb` and `.rpm` packages for PostgreSQL 15–19 and an
-additive extension-only OpenPGP signing, lifecycle/trust and key-status API.
-RFC 9580 v6 is tracked as a staged future plan.
+additive extension-only OpenPGP API covering signing, lifecycle/trust,
+key-status introspection and unified V4/V6 RFC 9580 inspection, verification,
+signing and encryption/decryption.
 
 `Rust` · `pgrx` · `PostgreSQL` · `OpenPGP` · `MIT`
 
