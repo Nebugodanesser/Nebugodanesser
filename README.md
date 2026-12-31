@@ -4,9 +4,9 @@
 
 **Rust · GNOME · applied cryptography**
 
-*Linux apps in Rust, and a pure-Rust drop-in replacement for PostgreSQL's `pgcrypto`.*
+*Linux apps in Rust, a pure-Rust drop-in replacement for PostgreSQL's `pgcrypto`, and Vader, a UEFI ISO boot manager.*
 
-[pgcrypto](#pgcrypto--the-extension-rebuilt-in-rust) · [Projects](#projects) · [How I work](#how-i-work) · [Contact](#contact)
+[pgcrypto](#pgcrypto--the-extension-rebuilt-in-rust) · [Vader](#vader--uefi-iso-boot-manager) · [Projects](#projects) · [How I work](#how-i-work) · [Contact](#contact)
 
 </div>
 
@@ -15,9 +15,9 @@
 ## Hi
 
 Rust developer from Russia. I write small Linux desktop apps (GTK4/libadwaita,
-Rust 2024, MIT, six languages, offline by default) and, since December 2026,
-maintain **pgcrypto-rs** — a pure-Rust replacement for PostgreSQL's contrib
-`pgcrypto`.
+Rust 2024, MIT, six languages, offline by default), maintain **pgcrypto-rs** —
+a pure-Rust replacement for PostgreSQL's contrib `pgcrypto` — and build
+**Vader**, a pure-Rust UEFI ISO boot manager.
 
 Rust because it ships small binaries that do not segfault; elliptic curves
 because the mathematics is beautiful and the implementations are often
@@ -140,6 +140,41 @@ glue. Details in `Cargo.toml`.
   after padding stays permissive for parity with contrib 15–19 and will be
   revisited then.
 
+## Vader — UEFI ISO boot manager
+
+> **Released: v0.2.1 (2026-12-31).** A free, open-source pure-Rust
+> alternative to Ventoy for x86_64 UEFI. It boots ISO files as-is from the
+> root of an NTFS partition — no extraction, renaming, reformatting, GRUB or
+> external bootloader.
+> [Source](https://github.com/Nebugodanesser/Vader) ·
+> [Release](https://github.com/Nebugodanesser/Vader/releases/tag/v0.2.1)
+
+Vader shows a full-screen graphical picker at the highest GOP resolution
+(JetBrains Mono, keyboard and mouse/touchpad support, optional `vader.cfg`
+theming). It reads NTFS directly through UEFI `BlockIO`, discovers ISOs in the
+root of the `VADER` partition — including files larger than 4 GiB — and never
+rewrites them.
+
+- **Linux boot:** loads the kernel and initrd from the ISO, exposes the ISO's
+  NTFS extents through device-mapper and appends distro-specific hooks to the
+  initrd. Profiles cover Ubuntu, elementary OS and Rescuezilla (casper),
+  Fedora (dracut), CentOS Stream (Anaconda), Debian installer, Debian
+  live-boot (GParted Live, Clonezilla Live) and Proxmox VE.
+- **Windows boot:** exposes the ISO as a virtual read-only El Torito CD-ROM
+  and ships a pure-Rust WinPE helper (`vader-winpe.exe`) on the ESP that mounts
+  the original ISO inside Windows Setup so `install.wim` / `install.esd` is
+  visible. Exercised with Windows 8.1, Windows 10 22H2 and Windows 11; Windows
+  7 is documented as not supported on real hardware.
+- **Diagnostics:** `D` shows firmware, display, pointer, storage and
+  configuration status plus the current session log; every line is also
+  appended to `EFI/VADER/vader.log` on the ESP, bounded to 32 KiB.
+- **Input:** separate mouse and touchpad speeds, relative-motion preference
+  over duplicate absolute samples, and a 12×20 arrow cursor.
+- **USB layout:** GPT with a FAT32 `VADERESP` ESP and an NTFS `VADER` data
+  partition; verified on physical Insyde UEFI hardware and QEMU/OVMF.
+
+`Rust` · `UEFI` · `NTFS` · `no_std` · `MIT`
+
 ## Projects
 
 ### [pgcrypto-rs](https://github.com/Nebugodanesser/pgcrypto-rs) — PostgreSQL's pgcrypto in Rust
@@ -151,6 +186,14 @@ key-status introspection and unified V4/V6 RFC 9580 inspection, verification,
 signing and encryption/decryption.
 
 `Rust` · `pgrx` · `PostgreSQL` · `OpenPGP` · `MIT`
+
+### [Vader](https://github.com/Nebugodanesser/Vader) — UEFI ISO boot manager
+
+Pure-Rust Ventoy alternative that boots Linux and Windows ISOs as-is from an
+NTFS partition, with a graphical UEFI picker, diagnostics/logging, optional
+theming and a pure-Rust WinPE helper. Released `v0.2.1`.
+
+`Rust` · `UEFI` · `NTFS` · `no_std` · `MIT`
 
 ### GNOME applications
 
